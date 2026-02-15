@@ -1,0 +1,13 @@
+{
+    "name": "sign-lang-training",
+    "version": "1.0.0",
+    "description": "Training script for sign language recognition",
+    "main": "train.js",
+    "scripts": {
+        "train": "node train.js"
+    },
+    "dependencies": {
+        "@tensorflow/tfjs": "^4.22.0",
+        "jimp": "^1.6.0"
+    }
+}
