@@ -43,3 +43,5 @@ next-env.d.ts
 dataset
 training/images
 training/node_modules
+training/venv
+training/venv311

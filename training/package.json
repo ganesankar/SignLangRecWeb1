@@ -8,6 +8,6 @@
     },
     "dependencies": {
         "@tensorflow/tfjs": "^4.22.0",
-        "jimp": "^1.6.0"
+        "jimp": "^0.22.10"
     }
 }

@@ -8,7 +8,7 @@ from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 
 # Initialize MediaPipe Tasks Hand Landmarker
-base_options = python.BaseOptions(model_asset_path='../../signplay-mvp-ui-poc-1-ag/public/models/hand_landmarker.task')
+base_options = python.BaseOptions(model_asset_path='../public/models/hand_landmarker.task')
 options = vision.HandLandmarkerOptions(base_options=base_options,
                                        num_hands=1,
                                        min_hand_detection_confidence=0.5)
@@ -46,6 +46,9 @@ def process_dataset():
             print(f"Skipping sample {i}: expected 90000 pixels, got {len(pixels)}")
             continue
             
+        if i == 0:
+            print(f"Sample 0 raw min: {pixels.min()}, max: {pixels.max()}")
+
         # Reshape to 300x300 (Grayscale)
         image = pixels.reshape((300, 300)).astype(np.uint8)
         
@@ -56,28 +59,34 @@ def process_dataset():
         if i == 0:
             cv2.imwrite('debug_image.png', image)
             print("Saved debug_image.png")
+            # Print center patch
+            center_patch = image[145:155, 145:155]
+            print("Center 10x10 patch:")
+            print(center_patch)
             
         # Create MediaPipe Image
-        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=image_rgb)
-        
-        # Process with MediaPipe
-        results = detector.detect(mp_image)
-        
-        if results.hand_landmarks:
-            landmarks = results.hand_landmarks[0]
-            # Convert landmarks to list of dictionaries
-            landmark_list = []
-            for lm in landmarks:
-                landmark_list.append({
-                    'x': lm.x,
-                    'y': lm.y,
-                    'z': lm.z
-                })
+        try:
+            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=image_rgb)
+            results = detector.detect(mp_image)
             
-            processed_data.append({
-                'label': label,
-                'landmarks': landmark_list
-            })
+            if results.hand_landmarks:
+                landmarks = results.hand_landmarks[0]
+                # Convert landmarks to list of dictionaries
+                landmark_list = []
+                for lm in landmarks:
+                    landmark_list.append({
+                        'x': lm.x,
+                        'y': lm.y,
+                        'z': lm.z
+                    })
+                
+                processed_data.append({
+                    'label': label,
+                    'landmarks': landmark_list
+                })
+        except Exception as e:
+            print(f"Error processing sample {i}: {e}")
+            continue
             
         if (i + 1) % 50 == 0:
             print(f"Processed {i + 1}/{len(data)} samples...")

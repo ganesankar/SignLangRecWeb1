@@ -1,0 +1,13 @@
+{
+  "projects": {},
+  "targets": {
+    "ganesankar-92dd1": {
+      "hosting": {
+        "signlangrecweb1": [
+          "ganesankar-92dd1"
+        ]
+      }
+    }
+  },
+  "etags": {}
+}

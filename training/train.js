@@ -3,13 +3,13 @@ require('@tensorflow/tfjs');
 const tf = require('@tensorflow/tfjs');
 const fs = require('fs');
 const path = require('path');
-const { Jimp } = require('jimp');
+const Jimp = require('jimp');
 
 const DATA_DIR = './images';
 const MODEL_DIR = './model';
-const IMG_SIZE = 300;
-const EPOCHS = 5; // Reduced for testing
-const BATCH_SIZE = 32;
+const IMG_SIZE = 64;
+const EPOCHS = 1; // Set to 1 for immediate result
+const BATCH_SIZE = 16;
 
 async function loadData() {
     console.log('Loading images...');
@@ -45,7 +45,7 @@ async function loadData() {
         const item = items[i];
         try {
             const image = await Jimp.read(item.path);
-            // image.resize(IMG_SIZE, IMG_SIZE); // data is already 300x300
+            image.resize(IMG_SIZE, IMG_SIZE);
             // image.grayscale(); // This modifies image in place
 
             const p = [];

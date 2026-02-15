@@ -1,13 +1,12 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import Webcam from 'react-webcam';
 import * as tf from '@tensorflow/tfjs';
 import {
     FilesetResolver,
     HandLandmarker,
     DrawingUtils,
-    HandLandmarkerResult,
 } from '@mediapipe/tasks-vision';
 import { Loader2, Camera, CameraOff, BrainCircuit } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
@@ -17,7 +16,12 @@ function cn(...inputs: ClassValue[]) {
     return twMerge(clsx(inputs));
 }
 
-const LABELS = Array.from({ length: 25 }, (_, i) => String.fromCharCode(65 + i)); // A-Y (roughly)
+// 24 Classes: A-I, K-Y (J and Z excluded usually, or just J)
+// Based on training: 0-8 -> A-I, 9->K, ...
+const LABELS = [
+    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I',
+    'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y'
+];
 
 export default function SignLanguageDetector() {
     const webcamRef = useRef<Webcam>(null);
@@ -30,7 +34,8 @@ export default function SignLanguageDetector() {
     const [status, setStatus] = useState<string>('Initializing...');
 
     const landmarkerRef = useRef<HandLandmarker | null>(null);
-    const modelRef = useRef<tf.LayersModel | null>(null);
+    const modelRef = useRef<tf.GraphModel | null>(null);
+    // const modelRef = useRef<tf.LayersModel | null>(null); 
     const lastPredictionTime = useRef(0);
     const rafId = useRef<number | null>(null);
 
@@ -55,10 +60,12 @@ export default function SignLanguageDetector() {
                 });
 
                 setStatus('Loading TFJS Model...');
-                // Load our custom CNN trained on skeleton images
+                // Load our custom CNN trained on images
                 // Note: /model/model.json must exist in public/ folder
                 try {
-                    modelRef.current = await tf.loadLayersModel('/model/model.json');
+                    // Load as GraphModel (exported from SavedModel)
+                    // Add timestamp to prevent caching old model.json
+                    modelRef.current = await tf.loadGraphModel(`/model/model.json?v=${new Date().getTime()}`);
                     setStatus('Ready');
                     setIsModelLoaded(true);
                 } catch (e) {
@@ -78,7 +85,7 @@ export default function SignLanguageDetector() {
         };
     }, []);
 
-    const processFrame = () => {
+    const processFrame = useCallback(() => {
         if (!landmarkerRef.current || !webcamRef.current?.video || !canvasRef.current || !hiddenCanvasRef.current) return;
 
         const video = webcamRef.current.video;
@@ -114,37 +121,44 @@ export default function SignLanguageDetector() {
             drawingUtils.drawConnectors(landmarks, HandLandmarker.HAND_CONNECTIONS, { color: '#00FF00', lineWidth: 3 });
             drawingUtils.drawLandmarks(landmarks, { color: '#FF0000', lineWidth: 2 });
 
-            // Prepare Input for CNN (Skeleton on Black Background)
-            // 1. Clear hidden canvas (300x300) with BLACK
-            hiddenCtx.fillStyle = 'black';
-            hiddenCtx.fillRect(0, 0, 300, 300);
-
-            // 2. Draw WHITE skeleton
-            // We need to normalize coordinates to 300x300 space.
-            // Landmarks are normalized (0-1). So x * 300, y * 300.
-            const hiddenUtils = new DrawingUtils(hiddenCtx);
-
-            // Override toggle to draw white lines and circles
-            // DrawingUtils uses style options.
-            hiddenUtils.drawConnectors(landmarks, HandLandmarker.HAND_CONNECTIONS, { color: '#FFFFFF', lineWidth: 5 });
-            // 5px line width to match training data thickness roughly?
-
-            hiddenUtils.drawLandmarks(landmarks, { color: '#FFFFFF', lineWidth: 5, radius: 3 });
-            // solid white dots?
-
-            // 3. Predict
+            // 3. Predict from Image Crop (CNN)
             if (modelRef.current && (Date.now() - lastPredictionTime.current > 100)) {
+
+                // Compute Bounding Box
+                let minX = 1.0, minY = 1.0, maxX = 0.0, maxY = 0.0;
+                for (const lm of landmarks) {
+                    if (lm.x < minX) minX = lm.x;
+                    if (lm.x > maxX) maxX = lm.x;
+                    if (lm.y < minY) minY = lm.y;
+                    if (lm.y > maxY) maxY = lm.y;
+                }
+
+                // Add Padding
+                const padding = 0.05; // 5% padding
+                minX = Math.max(0, minX - padding);
+                maxX = Math.min(1, maxX + padding);
+                minY = Math.max(0, minY - padding);
+                maxY = Math.min(1, maxY + padding);
+
+                // Convert to Pixel Coords
+                const x = minX * videoWidth;
+                const y = minY * videoHeight;
+                const w = (maxX - minX) * videoWidth;
+                const h = (maxY - minY) * videoHeight;
+
+                // Crop and Resize to 64x64 directly onto hidden canvas
+                // Make sure to clear hidden canvas first? (drawImage covers it mostly but good practice)
+                hiddenCtx.drawImage(video, x, y, w, h, 0, 0, 64, 64);
+
                 tf.tidy(() => {
-                    // Create tensor from hidden canvas
-                    // expects [300, 300, 1] usually or 3?
-                    // Training used grayscale (1 channel).
-                    // fromPixels returns [h, w, 3].
-                    const imgTensor = tf.browser.fromPixels(hiddenCanvasRef.current!, 1); // 1 channel
+                    // Create tensor from hidden canvas (64x64)
+                    // Request 1 channel (Grayscale)
+                    const imgTensor = tf.browser.fromPixels(hiddenCanvasRef.current!, 1);
 
                     // Normalize 0-255 -> 0-1
                     const normalized = imgTensor.div(255.0);
 
-                    // Reshape to batch [1, 300, 300, 1]
+                    // Expand batch dim [1, 64, 64, 1]
                     const input = normalized.expandDims(0);
 
                     const predictionTensor = modelRef.current!.predict(input) as tf.Tensor;
@@ -152,7 +166,7 @@ export default function SignLanguageDetector() {
                     const maxProb = Math.max(...probs);
                     const classIndex = probs.indexOf(maxProb);
 
-                    if (maxProb > 0.5) {
+                    if (maxProb > 0.4) { // Lower threshold slightly
                         setPrediction({
                             label: LABELS[classIndex] || `Class ${classIndex}`,
                             confidence: maxProb
@@ -170,7 +184,7 @@ export default function SignLanguageDetector() {
         if (webcamRunning) {
             rafId.current = requestAnimationFrame(processFrame);
         }
-    };
+    }, [webcamRunning]);
 
     const toggleCamera = () => {
         setWebcamRunning(!webcamRunning);
@@ -189,7 +203,7 @@ export default function SignLanguageDetector() {
                 ctx?.clearRect(0, 0, canvas.width, canvas.height);
             }
         }
-    }, [webcamRunning, isModelLoaded]);
+    }, [webcamRunning, isModelLoaded, processFrame]);
 
     return (
         <div className="flex flex-col items-center gap-6 w-full max-w-4xl mx-auto p-6">
@@ -227,7 +241,7 @@ export default function SignLanguageDetector() {
                 {/* Overlay Canvas */}
                 <canvas
                     ref={canvasRef}
-                    className="absolute inset-0 w-full h-full pointer-events-none"
+                    className="absolute inset-0 w-full h-full pointer-events-none scale-x-[-1]"
                 />
 
                 {/* Prediction Overlay */}
@@ -266,15 +280,15 @@ export default function SignLanguageDetector() {
             {/* Hidden Canvas for Model Input */}
             <canvas
                 ref={hiddenCanvasRef}
-                width={300}
-                height={300}
+                width={64}
+                height={64}
                 className="fixed top-0 left-0 pointer-events-none opacity-0"
                 style={{ visibility: 'hidden' }}
             />
 
             {/* Instructions */}
             <div className="text-center text-gray-500 text-sm max-w-md">
-                <p>Ensure your hand is clearly visible. The model was trained on skeletal data, so we reconstruct your hand's skeleton for recognition.</p>
+                <p>Ensure your hand is clearly visible. The model was trained on skeletal data, so we reconstruct your hand&apos;s skeleton for recognition.</p>
             </div>
         </div>
     );
